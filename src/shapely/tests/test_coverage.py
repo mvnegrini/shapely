@@ -21,6 +21,36 @@ from shapely.tests.common import (
 )
 
 
+@pytest.mark.parametrize(
+    ("operation", "min_geos"),
+    [
+        (shapely.coverage_invalid_edges, (3, 12, 0)),
+        (shapely.coverage_clean, (3, 14, 0)),
+    ],
+)
+def test_coverage_preserves_missing_positions(operation, min_geos):
+    if shapely.geos_version < min_geos:
+        pytest.skip(f"requires GEOS >= {min_geos}")
+
+    polygons = [
+        shapely.box(0, 0, 1, 1),
+        shapely.box(0.5, 0, 2, 1),
+        shapely.box(5, 5, 6, 6),
+    ]
+    geometries = [None, polygons[0], None, polygons[1], polygons[2], None]
+    expected = operation(polygons)
+
+    result = operation(geometries)
+
+    assert [i for i, geom in enumerate(result) if geom is None] == [0, 2, 5]
+    assert_geometries_equal(result[[1, 3, 4]], expected)
+
+    if operation is shapely.coverage_invalid_edges:
+        out = np.full(2 * len(geometries), polygons[0], dtype=object)
+        assert_geometries_equal(operation(geometries, out=out[::2]), result)
+        assert_geometries_equal(out[1::2], [polygons[0]] * len(geometries))
+
+
 @pytest.mark.skipif(shapely.geos_version < (3, 12, 0), reason="requires >= 3.12")
 @pytest.mark.parametrize("geometry", all_types + all_types_z)
 def test_coverage_is_valid(geometry):

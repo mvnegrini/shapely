@@ -689,6 +689,35 @@ finish:
 static PyUFuncGenericFunction coverage_is_valid_funcs[1] = {&coverage_is_valid_func};
 
 
+/* GEOS returns one part per non-missing input. Restore the original slots. */
+static int coverage_result_to_npy(GEOSContextHandle_t ctx, GEOSGeometry* result,
+                                  GEOSGeometry** geoms, const npy_intp* positions,
+                                  unsigned int n_geoms, npy_intp count, char* output,
+                                  npy_intp output_stride) {
+  unsigned int n_parts = 0;
+  GEOSGeometry** parts = GEOSGeom_releaseCollection_r(ctx, result, &n_parts);
+  GEOSGeom_destroy_r(ctx, result);
+  if (n_parts != n_geoms || (n_parts > 0 && parts == NULL)) {
+    if (parts != NULL) {
+      destroy_geom_arr(ctx, parts, n_parts);
+      GEOSFree_r(ctx, parts);
+    }
+    PyErr_SetString(PyExc_RuntimeError, "GEOS returned an unexpected number of coverage parts");
+    return 0;
+  }
+
+  for (npy_intp i = 0; i < count; i++) {
+    geoms[i] = NULL;
+  }
+  for (unsigned int i = 0; i < n_parts; i++) {
+    geoms[positions[i]] = parts[i];
+  }
+  GEOSFree_r(ctx, parts);
+  geom_arr_to_npy(geoms, output, output_stride, count);
+  return !PyErr_Occurred();
+}
+
+
 static char coverage_invalid_edges_dtypes[3] = {NPY_OBJECT, NPY_DOUBLE, NPY_OBJECT};
 static void coverage_invalid_edges_func(char** args, const npy_intp* dimensions, const npy_intp* steps,
                                    void* data) {
@@ -710,6 +739,12 @@ static void coverage_invalid_edges_func(char** args, const npy_intp* dimensions,
   // allocate a temporary array to store input GEOSGeometry objects
   GEOSGeometry** geoms = malloc(sizeof(void*) * dimensions[1]);
   CHECK_ALLOC(geoms);
+  npy_intp* positions = malloc(sizeof(*positions) * dimensions[1]);
+  if (positions == NULL) {
+    free(geoms);
+    PyErr_NoMemory();
+    return;
+  }
 
   GEOS_INIT;
 
@@ -734,6 +769,7 @@ static void coverage_invalid_edges_func(char** args, const npy_intp* dimensions,
       }
       // we do not clone the geometries, so have to release the collection later
       geoms[n_geoms] = geom;
+      positions[n_geoms] = i_c1;
       n_geoms++;
     }
     collection =
@@ -752,16 +788,16 @@ static void coverage_invalid_edges_func(char** args, const npy_intp* dimensions,
     }
 
     Py_END_ALLOW_THREADS;
-    result_collection_parts = GEOSGeom_releaseCollection_r(ctx, result_collection, &n_parts_result);
-    geom_arr_to_npy(result_collection_parts, op1, ocs1, n_parts_result);
-    GEOSFree_r(ctx, result_collection_parts);
-    GEOSGeom_destroy_r(ctx, result_collection);
-    result_collection = NULL;
-
     collection_parts = GEOSGeom_releaseCollection_r(ctx, collection, &n_parts);
     GEOSFree_r(ctx, collection_parts);
     GEOSGeom_destroy_r(ctx, collection);
     collection = NULL;
+    int written = coverage_result_to_npy(ctx, result_collection, geoms, positions,
+                                         n_geoms, n_c1, op1, ocs1);
+    result_collection = NULL;
+    if (!written) {
+      goto finish;
+    }
   }
 
 finish:
@@ -778,6 +814,7 @@ finish:
   if (geoms != NULL) {
     free(geoms);
   }
+  free(positions);
   GEOS_FINISH;
 }
 static PyUFuncGenericFunction coverage_invalid_edges_funcs[1] = {&coverage_invalid_edges_func};
@@ -794,8 +831,7 @@ static void coverage_clean_func(char** args, const npy_intp* dimensions, const n
   GEOSGeometry* collection = NULL;
   GEOSGeometry** collection_parts;
   GEOSGeometry* result_collection = NULL;
-  GEOSGeometry** result_collection_parts;
-  unsigned int n_parts, n_parts_result;
+  unsigned int n_parts;
   unsigned int n_geoms;
 
   if ((steps[1] != 0) || (steps[2] != 0) || (steps[3] != 0)) {
@@ -810,6 +846,12 @@ static void coverage_clean_func(char** args, const npy_intp* dimensions, const n
   // allocate a temporary array to store input GEOSGeometry objects
   GEOSGeometry** geoms = malloc(sizeof(void*) * dimensions[1]);
   CHECK_ALLOC(geoms);
+  npy_intp* positions = malloc(sizeof(*positions) * dimensions[1]);
+  if (positions == NULL) {
+    free(geoms);
+    PyErr_NoMemory();
+    return;
+  }
 
   GEOS_INIT;
 
@@ -865,6 +907,7 @@ static void coverage_clean_func(char** args, const npy_intp* dimensions, const n
       }
       // we do not clone the geometries, so have to release the collection later
       geoms[n_geoms] = geom;
+      positions[n_geoms] = i_c1;
       n_geoms++;
     }
     collection =
@@ -884,16 +927,14 @@ static void coverage_clean_func(char** args, const npy_intp* dimensions, const n
     }
 
     Py_END_ALLOW_THREADS;
-    result_collection_parts = GEOSGeom_releaseCollection_r(ctx, result_collection, &n_parts_result);
-    geom_arr_to_npy(result_collection_parts, op1, ocs1, n_parts_result);
-    GEOSFree_r(ctx, result_collection_parts);
-    GEOSGeom_destroy_r(ctx, result_collection);
-    result_collection = NULL;
-
     collection_parts = GEOSGeom_releaseCollection_r(ctx, collection, &n_parts);
     GEOSFree_r(ctx, collection_parts);
     GEOSGeom_destroy_r(ctx, collection);
     collection = NULL;
+    if (!coverage_result_to_npy(ctx, result_collection, geoms, positions,
+                                n_geoms, n_c1, op1, ocs1)) {
+      goto finish;
+    }
   }
 
 finish:
@@ -909,6 +950,7 @@ finish:
   if (geoms != NULL) {
     free(geoms);
   }
+  free(positions);
   GEOS_FINISH;
 }
 static PyUFuncGenericFunction coverage_clean_funcs[1] = {&coverage_clean_func};

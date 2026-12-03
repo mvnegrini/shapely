@@ -1064,6 +1064,15 @@ features may fail.
 The two points above are close enough that the polygons resulting from the
 buffer operations (explained in a following section) overlap.
 
+A non-empty `LinearRing` must also be simple to be valid. For example, this
+ring crosses itself:
+
+.. code-block:: pycon
+
+  >>> from shapely import LinearRing
+  >>> LinearRing([(0, 0), (3, 3), (0, 3), (2, 0), (0, 0)]).is_valid
+  False
+
 .. note::
 
   The ``is_valid`` predicate can be used to write a validating decorator that

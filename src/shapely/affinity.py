@@ -245,7 +245,10 @@ def skew(geom, xs=0.0, ys=0.0, origin="center", use_radians=False):
 
 
 def translate(geom, xoff=0.0, yoff=0.0, zoff=0.0):
-    r"""Return a translated geometry shifted by offsets along each dimension.
+    r"""Return translated geometries shifted by offsets along each dimension.
+
+    For array-like input, apply the same offsets to every geometry, preserving
+    the input shape and leaving missing geometries as ``None``.
 
     The general 3D affine transformation matrix for translation is:
 
@@ -254,6 +257,12 @@ def translate(geom, xoff=0.0, yoff=0.0, zoff=0.0):
         | 0  0  1 zoff |
         \ 0  0  0   1  /
     """
+    if not isinstance(geom, shapely.Geometry):
+        offsets = np.asarray([xoff, yoff, zoff], dtype=float)
+        return shapely.transform(
+            geom, lambda coords: coords + offsets[: coords.shape[1]], include_z=None
+        )
+
     if geom.is_empty:
         return geom
 
